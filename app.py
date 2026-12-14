@@ -441,7 +441,7 @@ async def get(request: Request):
     else:
         domain += [["partner_longitude", ">=", west], ["partner_longitude", "<=", east]]
     try:
-        records = await call("res.partner", "search_read", domain=domain, limit=0,
+        records = await call("res.partner", "search_read", domain=domain, limit=None,
                              fields=["id", "name", "image_512", "barcode",
                                      "partner_latitude", "partner_longitude"])
     except OdooError:

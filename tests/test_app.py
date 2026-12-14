@@ -452,7 +452,7 @@ def test_checkin_customers_only_returns_shops_within_100_m(monkeypatch, tmp_path
         ["partner_longitude", "<=", pytest.approx(100 / degree_m)],
     ]
     assert "x_employee_id" not in queries[0]["fields"]
-    assert queries[0]["limit"] == 0
+    assert queries[0]["limit"] is None
 
 
 @pytest.mark.parametrize("latitude,longitude", [(11.55, 104.92), (0, 179.9998), (89.9998, 0)])
