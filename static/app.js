@@ -65,12 +65,8 @@ window.mapsReady = () => {
 
 function initializeMap() {
   if (map) return;
-<<<<<<< HEAD
   const zoom = $("#customer-form") ? 20 : $("#checkin-form") ? 18 : 15;
   map = new google.maps.Map($("#map"), {center: {lat: 11.5564, lng: 104.9282}, zoom, mapTypeControl: false, streetViewControl: false});
-=======
-  map = new google.maps.Map($("#map"), {center: {lat: 11.5564, lng: 104.9282}, zoom: $("#checkin-form") ? 18 : 14, mapTypeControl: false, streetViewControl: false});
->>>>>>> 06cee07 (打卡时，不再一次性摘取300个客户，只拉取附近100米的客户)
   infoWindow = new google.maps.InfoWindow();
   if ($("#customer-form")) {
     map.addListener("click", (event) => setPosition(event.latLng.lat(), event.latLng.lng()));
