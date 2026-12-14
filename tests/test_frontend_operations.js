@@ -61,11 +61,11 @@ function setup(kind, fetch, previousToken = null, navigation = "reload", photoFi
     FileReader: class {
       readAsDataURL(file) { this.file = file; this.result = file.dataUrl || "data:image/jpeg;base64,photo"; this.onload(); }
     },
-    AbortController, fetch, location, setTimeout, URL, console,
+    AbortController, fetch, location, setTimeout, URL, URLSearchParams, console,
   };
   vm.runInNewContext(source, context);
   return {
-    button, photoControl, status, notice, storage, form, location, photo: fields["#photo"],
+    button, photoControl, status, notice, storage, form, location, context, fields, photo: fields["#photo"],
     submit: () => handlers.submit({preventDefault() {}}),
   };
 }
@@ -83,6 +83,74 @@ function deferred() {
 async function flush() {
   await new Promise((resolve) => setImmediate(resolve));
 }
+
+test("checkin: wait for map and GPS before querying the dedicated customer endpoint", async () => {
+  const requests = [];
+  const pending = deferred();
+  const page = setup("checkin", async (url) => {
+    requests.push(url);
+    if (requests.length === 2) return pending.promise;
+    return response({customers: []});
+  });
+  let idle, resolvePosition;
+  page.fields["#map"] = {};
+  page.fields["#location-status"] = {textContent: ""};
+  page.context.navigator.geolocation.getCurrentPosition = (resolve) => { resolvePosition = resolve; };
+  page.context.google = {maps: {
+    Map: class { panTo() {} },
+    InfoWindow: class { close() {} },
+    Size: class {},
+    Point: class {},
+    Marker: class { addListener() {} setPosition() {} setVisible() {} },
+    event: {addListenerOnce(map, name, handler) {
+      assert.equal(name, "idle");
+      idle = handler;
+    }},
+  }};
+  assert.equal(resolvePosition, undefined);
+  page.context.window.mapsReady();
+  assert.equal(resolvePosition, undefined);
+  assert.deepEqual(requests, []);
+  idle();
+  assert.equal(typeof resolvePosition, "function");
+  assert.deepEqual(requests, []);
+  resolvePosition({coords: {latitude: 11.55, longitude: 104.92, accuracy: 5}});
+  await flush();
+  assert.deepEqual(requests, ["/api/checkin/customers?lat=11.55&lon=104.92"]);
+  assert.equal(page.notice.textContent, "0 customers within 100 m.");
+  page.context.locate();
+  resolvePosition({coords: {latitude: 11.56, longitude: 104.93, accuracy: 5}});
+  await flush();
+  page.context.locate();
+  resolvePosition({coords: {latitude: 11.57, longitude: 104.94, accuracy: 5}});
+  await flush();
+  pending.resolve(response({customers: [
+    {id: 7, name: "Old location shop", partner_latitude: 11.56, partner_longitude: 104.93},
+  ]}));
+  await flush();
+  assert.equal(page.notice.textContent, "0 customers within 100 m.");
+  assert.equal(requests.length, 3);
+});
+
+test("nearby: retains the existing endpoint and ownership filter", async () => {
+  const requests = [];
+  const page = setup("nearby", async (url) => {
+    requests.push(url);
+    return response({customers: [], limit_reached: false});
+  });
+  page.fields["#map"] = {};
+  page.fields["#filter"] = {value: "mine"};
+  page.fields["#location-status"] = {textContent: ""};
+  page.context.google = {maps: {
+    Map: class { panTo() {} },
+    InfoWindow: class {},
+    Marker: class { addListener() {} setPosition() {} setVisible() {} },
+  }};
+  page.context.window.mapsReady();
+  await flush();
+  assert.deepEqual(requests, ["/api/nearby?lat=1&lon=2&filter=mine"]);
+  assert.equal(page.notice.textContent, "0 customers found.");
+});
 
 for (const kind of ["customer", "checkin"]) {
   for (const outcome of ["unknown", "network"]) {

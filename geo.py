@@ -2,6 +2,29 @@
 import math
 
 ALPHABET = "0123456789bcdefghjkmnpqrstuvwxyz"
+EARTH_RADIUS_M = 6371000
+
+
+def radius_bounds(latitude: float, longitude: float, radius_m: float) -> tuple[float, float, float, float]:
+    """Return a spherical circle's bounding box; west > east crosses the dateline."""
+    if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+        raise ValueError("Invalid coordinates")
+    angular = radius_m / EARTH_RADIUS_M
+    lat = math.radians(latitude)
+    south, north = max(-math.pi / 2, lat - angular), min(math.pi / 2, lat + angular)
+    if south == -math.pi / 2 or north == math.pi / 2:
+        west, east = -180.0, 180.0
+    else:
+        delta = math.degrees(math.asin(min(1, math.sin(angular) / math.cos(lat))))
+        west, east = (longitude - delta + 180) % 360 - 180, (longitude + delta + 180) % 360 - 180
+    return math.degrees(south), math.degrees(north), west, east
+
+
+def distance_meters(latitude: float, longitude: float, other_lat: float, other_lon: float) -> float:
+    lat, other = math.radians(latitude), math.radians(other_lat)
+    haversine = (math.sin((other - lat) / 2) ** 2
+                 + math.cos(lat) * math.cos(other) * math.sin(math.radians(other_lon - longitude) / 2) ** 2)
+    return 2 * EARTH_RADIUS_M * math.asin(math.sqrt(min(1, max(0, haversine))))
 
 
 def encode(latitude: float, longitude: float, precision: int = 9) -> str:

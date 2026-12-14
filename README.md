@@ -32,7 +32,7 @@ python3 -m venv .venv
 # 设置 .env；本地 HTTP 使用 COOKIE_SECURE=false
 .venv/bin/uvicorn app:app --host 127.0.0.1 --port 8083
 .venv/bin/python -m pytest -q tests
-# 需要 Node.js，验证前端提交与状态恢复
+# 需要 Node.js，验证地图加载、前端提交与状态恢复
 node --test tests/test_frontend_operations.js
 ```
 
@@ -74,4 +74,6 @@ docker compose exec app python manage_operations.py 参考编号 --resolve faile
 
 打卡时先用 TimeMark 拍摄，通过单个相册字段选择 1～3 张原图，每张最多 20 MiB，支持 JPEG、PNG、WebP，不支持 HEIC。照片不经浏览器压缩，以保留元数据，通过 JSON-2 的 `ir.attachment.raw` 以 Base64 传输，因此上传耗时和流量可能较大；反向代理也需允许至少 85 MiB 请求体。服务端依据样张中的 EXIF `Software` 值识别照片：值中任意位置包含 `timemark`（忽略大小写）即通过；尚未确认其他 TimeMark 版本或 XMP 标记。元数据可伪造或被分享、编辑过程删除，不能证明照片来源或现场到访；无法识别时请重新选择原图或使用 [TimeMark 下载链接](https://landing.timemark.com/go?us=official_website&um=direct&uc=owqr_zh-hant)。相册是否保留 EXIF 和多选体验须在目标手机上验证。
 
-Google Maps 需要网络，应用不支持离线提交。geoHash 查询覆盖约 3 公里范围所在的网格，网格边缘可能包含更远客户；最多返回 100 条，未保证按距离排序。地图缺少 API 权限或设备拒绝定位时会提示错误。
+Check In 选择客户时，先等待地图初始化完成并取得当前 GPS 定位，再通过独立接口 `/api/checkin/customers` 查询当前位置周围 100 米内的客户，不区分客户归属。服务端先按经纬度边界框从 Odoo 查询，再按球面距离过滤到 100 米内，不要求客户具有 geoHash。重新打开选择窗口或点击定位按钮会重新定位和查询；范围内没有客户时会显示数量为 0。客户卡片和照片展示保持不变。
+
+Google Maps 需要网络，应用不支持离线提交。Nearby 的查询逻辑不变：先查询自己的客户（不限距离），再按筛选条件补充约 3 公里 geoHash 网格内的其他客户，总计最多返回 300 条，未保证按距离排序。地图缺少 API 权限或设备拒绝定位时会提示错误。

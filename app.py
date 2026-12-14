@@ -22,7 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.staticfiles import StaticFiles
 
-from geo import encode, nearby_prefixes
+from geo import distance_meters, encode, nearby_prefixes, radius_bounds
 from odoo_client import OdooClient, OdooError
 from store import Store
 from visit_photos import PhotoValidationError, validate_visit_photos
@@ -47,8 +47,8 @@ app, rt = fast_app(
         Meta(name="viewport", content="width=device-width, initial-scale=1"),
         Meta(name="theme-color", content="#1769aa"),
         Link(rel="manifest", href="/manifest.webmanifest"),
-        Link(rel="stylesheet", href=f"/static/app.css?v={static_version(static_dir / 'app.css')}"),
-        Script(src=f"/static/app.js?v={static_version(static_dir / 'app.js')}", defer=True),
+        Link(rel="stylesheet", href="/static/app.css?v=14"),
+        Script(src="/static/app.js?v=15", defer=True),
     ),
     secret_key=secret,
     max_age=31536000,
@@ -73,6 +73,7 @@ store = Store(str(Path(os.getenv("DATA_DIR", "data")) / "operations.sqlite3"))
 odoo = OdooClient(os.getenv("ODOO_URL", ""), os.getenv("ODOO_DATABASE", ""), os.getenv("ODOO_API_KEY", ""))
 maps_key = os.getenv("GOOGLE_MAPS_KEY", "")
 NEARBY_LIMIT = 300
+CHECKIN_RADIUS_M = 100
 
 
 def page(title, *content, home=False):
@@ -418,8 +419,40 @@ def get(request: Request):
                target="_blank", rel="noopener noreferrer", id="download-timemark", hidden=True,
                cls="app-button secondary full download-timemark"),
              Button("Check in", type="submit", id="submit", cls="app-button primary full"), id="checkin-form"),
-        map_dialog("Select a customer", "Tap a pin and confirm your choice."),
+        map_dialog("Select a customer", "Customers within 100 m of your GPS location. Tap a pin and confirm your choice."),
         maps_script())
+
+
+@rt("/api/checkin/customers")
+async def get(request: Request):
+    if not logged_in(request):
+        return denied()
+    try:
+        lat = float(request.query_params["lat"])
+        lon = float(request.query_params["lon"])
+        south, north, west, east = radius_bounds(lat, lon, CHECKIN_RADIUS_M)
+    except (KeyError, ValueError):
+        return notice("Invalid location.")
+    domain = [
+        ["partner_latitude", ">=", south], ["partner_latitude", "<=", north],
+    ]
+    if west > east:
+        domain += ["|", ["partner_longitude", ">=", west], ["partner_longitude", "<=", east]]
+    else:
+        domain += [["partner_longitude", ">=", west], ["partner_longitude", "<=", east]]
+    try:
+        records = await call("res.partner", "search_read", domain=domain, limit=0,
+                             fields=["id", "name", "image_512", "barcode",
+                                     "partner_latitude", "partner_longitude"])
+    except OdooError:
+        log.exception("Check-in customer lookup failed")
+        return notice("Could not load customers from Odoo.", 502)
+    customers = [
+        record for record in records
+        if record["partner_latitude"] is not False and record["partner_longitude"] is not False
+        and distance_meters(lat, lon, record["partner_latitude"], record["partner_longitude"]) <= CHECKIN_RADIUS_M
+    ]
+    return JSONResponse({"customers": customers})
 
 
 @rt("/api/nearby")

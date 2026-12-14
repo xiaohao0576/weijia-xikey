@@ -9,6 +9,8 @@ let map, marker, infoWindow, currentPosition;
 let mapsLoaded = false;
 let mapsLoadFailed = false;
 let mapsAuthorizationFailed = false;
+let checkinMapReady = false;
+let checkinLocationVersion = 0;
 let customerMarkers = [];
 
 window.gm_authFailure = () => {
@@ -63,15 +65,27 @@ window.mapsReady = () => {
 
 function initializeMap() {
   if (map) return;
+<<<<<<< HEAD
   const zoom = $("#customer-form") ? 20 : $("#checkin-form") ? 18 : 15;
   map = new google.maps.Map($("#map"), {center: {lat: 11.5564, lng: 104.9282}, zoom, mapTypeControl: false, streetViewControl: false});
+=======
+  map = new google.maps.Map($("#map"), {center: {lat: 11.5564, lng: 104.9282}, zoom: $("#checkin-form") ? 18 : 14, mapTypeControl: false, streetViewControl: false});
+>>>>>>> 06cee07 (打卡时，不再一次性摘取300个客户，只拉取附近100米的客户)
   infoWindow = new google.maps.InfoWindow();
   if ($("#customer-form")) {
     map.addListener("click", (event) => setPosition(event.latLng.lat(), event.latLng.lng()));
     showCommittedLocation();
     return;
   }
-  locate();
+  if ($("#checkin-form")) {
+    notice("Map is loading…");
+    google.maps.event.addListenerOnce(map, "idle", () => {
+      checkinMapReady = true;
+      locate();
+    });
+  } else {
+    locate();
+  }
 }
 
 let pendingLocation = null;
@@ -117,7 +131,8 @@ if (customerMapDialog) {
       showCommittedLocation();
     } else {
       google.maps.event.trigger(map, "resize");
-      if (currentPosition) map.panTo({lat: currentPosition.latitude, lng: currentPosition.longitude});
+      if ($("#checkin-form")) locate();
+      else if (currentPosition) map.panTo({lat: currentPosition.latitude, lng: currentPosition.longitude});
     }
   });
   $("#close-customer-map").addEventListener("click", () => customerMapDialog.close());
@@ -168,13 +183,25 @@ $("#confirm-location")?.addEventListener("click", () => {
 
 function locate() {
   if (!mapsLoaded) { notice("Map is not loaded. Check your connection and Maps configuration."); return; }
+  if ($("#checkin-form") && !checkinMapReady) { notice("Map is loading…"); return; }
   if (!navigator.geolocation) { notice("Location is not supported on this device."); return; }
+  const checkin = Boolean($("#checkin-form"));
+  const version = checkin ? ++checkinLocationVersion : null;
+  if (checkin) {
+    customerMarkers.forEach((item) => item.setMap(null));
+    customerMarkers = [];
+    infoWindow.close();
+  }
   $("#location-status").textContent = "Finding location…";
   navigator.geolocation.getCurrentPosition(async (position) => {
+    if (checkin && version !== checkinLocationVersion) return;
     currentPosition = position.coords;
     setPosition(position.coords.latitude, position.coords.longitude, position.coords.accuracy);
     if ($("#nearby-page") || $("#filter") || $("#checkin-form")) await loadNearby();
-  }, (error) => { $("#location-status").textContent = `Location unavailable: ${error.message}`; },
+  }, (error) => {
+    if (checkin && version !== checkinLocationVersion) return;
+    $("#location-status").textContent = `Location unavailable: ${error.message}`;
+  },
   {enableHighAccuracy: true, timeout: 20000, maximumAge: 0});
 }
 
@@ -196,11 +223,14 @@ if ($("#map")) setTimeout(() => {
 
 async function loadNearby() {
   if (!currentPosition) return;
+  const checkin = Boolean($("#checkin-form"));
+  const version = checkinLocationVersion;
   notice("Loading customers…");
   try {
-    const filter = $("#filter")?.value || "all";
-    const params = new URLSearchParams({lat: currentPosition.latitude, lon: currentPosition.longitude, filter});
-    const data = await api(`/api/nearby?${params}`);
+    const params = new URLSearchParams({lat: currentPosition.latitude, lon: currentPosition.longitude});
+    if (!checkin) params.set("filter", $("#filter")?.value || "all");
+    const data = await api(`${checkin ? "/api/checkin/customers" : "/api/nearby"}?${params}`);
+    if (checkin && version !== checkinLocationVersion) return;
     customerMarkers.forEach((item) => item.setMap(null));
     customerMarkers = [];
     for (const customer of data.customers) {
@@ -208,13 +238,17 @@ async function loadNearby() {
       if (!Number.isFinite(lat) || !Number.isFinite(lng) || customer.partner_latitude === false || customer.partner_longitude === false) continue;
       const pin = new google.maps.Marker({
         map, position: {lat, lng}, title: customer.name,
-        icon: customerPinIcon(customer.mine ? "#1769aa" : "#dc7028"),
+        icon: customerPinIcon(checkin || customer.mine ? "#1769aa" : "#dc7028"),
       });
       pin.addListener("click", () => showCustomer(customer, pin));
       customerMarkers.push(pin);
     }
-    notice(data.limit_reached ? "Showing up to 300 customers." : `${data.customers.length} customers found.`);
-  } catch (error) { notice(error.message); }
+    notice(checkin ? `${customerMarkers.length} customers within 100 m.`
+      : data.limit_reached ? "Showing up to 300 customers." : `${data.customers.length} customers found.`);
+  } catch (error) {
+    if (checkin && version !== checkinLocationVersion) return;
+    notice(error.message);
+  }
 }
 
 function showCustomer(customer, pin) {

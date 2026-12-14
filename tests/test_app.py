@@ -4,6 +4,7 @@ import uuid
 import base64
 import hashlib
 import io
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from PIL import Image
@@ -14,7 +15,7 @@ os.environ.setdefault("COOKIE_SECURE", "false")
 os.environ.setdefault("DATA_DIR", "/tmp/sales-pwa-tests")
 
 import app as application
-from geo import encode, nearby_prefixes
+from geo import EARTH_RADIUS_M, distance_meters, encode, nearby_prefixes, radius_bounds
 from odoo_client import OdooError
 from starlette.testclient import TestClient
 from store import Store
@@ -417,6 +418,80 @@ def test_nearby_always_includes_own_customers_without_distance_limit(monkeypatch
     # FakeOdoo returns one "mine" record, so the second query fills the remaining slots.
     assert queries[0][2]["limit"] == 300 and queries[1][2]["limit"] == 299
     assert [c["id"] for c in result["customers"]] == [7]
+
+
+def test_checkin_customers_only_returns_shops_within_100_m(monkeypatch, tmp_path):
+    browser, fake = client(monkeypatch, tmp_path)
+    original = fake.call
+    degree_m = math.pi * EARTH_RADIUS_M / 180
+    records = [
+        {"id": 1, "name": "Here", "partner_latitude": 0.0, "partner_longitude": 0.0},
+        {"id": 2, "name": "Inside", "partner_latitude": 99.9 / degree_m, "partner_longitude": 0.0},
+        {"id": 3, "name": "Outside", "partner_latitude": 100.1 / degree_m, "partner_longitude": 0.0},
+        {"id": 4, "name": "Box corner", "partner_latitude": 80 / degree_m, "partner_longitude": 80 / degree_m},
+        {"id": 5, "name": "Missing location", "partner_latitude": False, "partner_longitude": False},
+        {"id": 6, "name": "Boundary", "partner_latitude": 100 / degree_m, "partner_longitude": 0.0},
+    ]
+
+    def lookup(model, method, **kwargs):
+        if model == "res.partner" and method == "search_read":
+            fake.calls.append((model, method, kwargs))
+            return records
+        return original(model, method, **kwargs)
+
+    monkeypatch.setattr(fake, "call", lookup)
+    response = browser.get("/api/checkin/customers?lat=0&lon=0&filter=mine")
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()["customers"]] == [1, 2, 6]
+    queries = [c[2] for c in fake.calls if c[:2] == ("res.partner", "search_read")]
+    assert len(queries) == 1
+    assert queries[0]["domain"] == [
+        ["partner_latitude", ">=", -100 / degree_m],
+        ["partner_latitude", "<=", 100 / degree_m],
+        ["partner_longitude", ">=", pytest.approx(-100 / degree_m)],
+        ["partner_longitude", "<=", pytest.approx(100 / degree_m)],
+    ]
+    assert "x_employee_id" not in queries[0]["fields"]
+    assert queries[0]["limit"] == 0
+
+
+@pytest.mark.parametrize("latitude,longitude", [(11.55, 104.92), (0, 179.9998), (89.9998, 0)])
+def test_checkin_radius_bounds_cover_circle(latitude, longitude):
+    south, north, west, east = radius_bounds(latitude, longitude, 100)
+    lat, lon, angular = math.radians(latitude), math.radians(longitude), 99.9 / EARTH_RADIUS_M
+    for bearing in range(0, 360, 15):
+        angle = math.radians(bearing)
+        other_lat = math.asin(math.sin(lat) * math.cos(angular)
+                              + math.cos(lat) * math.sin(angular) * math.cos(angle))
+        other_lon = lon + math.atan2(math.sin(angle) * math.sin(angular) * math.cos(lat),
+                                     math.cos(angular) - math.sin(lat) * math.sin(other_lat))
+        y, x = math.degrees(other_lat), (math.degrees(other_lon) + 180) % 360 - 180
+        assert south <= y <= north
+        assert (west <= x <= east) if west <= east else (x >= west or x <= east)
+        assert distance_meters(latitude, longitude, y, x) == pytest.approx(99.9, abs=0.01)
+
+
+@pytest.mark.parametrize("query", ["", "?lat=nan&lon=104", "?lat=91&lon=104", "?lat=11&lon=inf"])
+def test_checkin_customer_search_rejects_invalid_location(monkeypatch, tmp_path, query):
+    browser, fake = client(monkeypatch, tmp_path)
+    response = browser.get("/api/checkin/customers" + query)
+    assert response.status_code == 400
+    assert response.json()["error"] == "Invalid location."
+    assert not [c for c in fake.calls if c[0] == "res.partner"]
+
+
+def test_checkin_customer_search_reports_odoo_failure(monkeypatch, tmp_path):
+    browser, fake = client(monkeypatch, tmp_path)
+    fake.fail_method = "search_read"
+    response = browser.get("/api/checkin/customers?lat=11.55&lon=104.92")
+    assert response.status_code == 502
+    assert response.json()["error"] == "Could not load customers from Odoo."
+
+
+def test_checkin_customer_search_requires_login():
+    response = TestClient(application.app).get("/api/checkin/customers?lat=11.55&lon=104.92")
+    assert response.status_code == 401
+    assert response.json()["login"] is True
 
 
 def test_session_expiration(monkeypatch, tmp_path):
