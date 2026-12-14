@@ -324,7 +324,7 @@ for (const [kind, expectedZoom] of [["checkin", 18], ["customer", 20], ["nearby"
           panTo() {}
         },
         InfoWindow: class { close() {} },
-        event: {trigger() {}},
+        event: {trigger() {}, addListenerOnce() {}},
       }},
       performance: {getEntriesByType: () => [{type: "reload"}]},
       localStorage: {getItem: () => null},
